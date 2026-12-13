@@ -14,6 +14,10 @@
     <string name="unpin">取消置顶</string>
     <string name="more">随笔操作</string>
     <string name="delete">删除</string>
+    <string name="unlock_swipe_delete">解锁左滑删除</string>
+    <string name="delete_pending">待删除，左滑删除或点按取消</string>
+    <string name="swipe_delete">左滑删除</string>
+    <string name="cancel_swipe_delete">取消待删除状态</string>
     <string name="deleted">随笔已删除</string>
     <string name="undo">撤销</string>
     <string name="undo_expired">原有随笔已被覆盖，无法撤销</string>

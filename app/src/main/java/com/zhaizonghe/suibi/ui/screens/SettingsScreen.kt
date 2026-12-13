@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zhaizonghe.suibi.R
 import com.zhaizonghe.suibi.data.*
@@ -33,7 +34,7 @@ import com.zhaizonghe.suibi.util.backupName
 @Composable
 fun SettingsScreen(
     state: UiState, change: (Settings) -> Unit, export: (Uri) -> Unit, check: (Uri) -> Unit,
-    finish: (Boolean?) -> Unit, notify: (Int) -> Unit
+    finish: (Boolean?) -> Unit, notify: (Int) -> Unit, bottomPadding: Dp
 ) {
     val context = LocalContext.current
     val version = remember(context) {
@@ -44,7 +45,7 @@ fun SettingsScreen(
     val open = rememberLauncherForActivityResult(OpenDocument()) { it?.let(check) }
     val enabled = state.transfer == null && state.importCount == null
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-        .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+        .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding)) {
         Section(R.string.appearance)
         Appearance(state.settings, change)
         HorizontalDivider(Modifier.padding(top = 16.dp))
