@@ -1,0 +1,1569 @@
+OpenAI Codex v0.177.3
+--------
+workdir: /home/hatch/workspace/projects/suibi
+model: gpt-6.3-astra
+provider: openai
+approval: never
+sandbox: workspace-write [workdir, /tmp, $TMPDIR]
+reasoning effort: high
+reasoning summaries: none
+session id: 01a27092-1e8d-7c13-a38a-88778e45bd7b
+--------
+user
+# 随笔 v1.2 修订简报（用户真机反馈）
+
+用户反馈：随笔编辑/内容页面里，嵌入的图片太小（缩在页面底部一小块），删除按钮的蓝色大圆圈还压住图片。要求图片自适应大小、不要拉伸变形。
+
+## 修改：编辑页图片自适应大图展示
+
+- 编辑页中每张图片按**内容区全宽**展示，高度按图片原始宽高比自适应（保持比例，禁止拉伸变形；用 Coil AsyncImage + ContentScale.FillWidth 或先取 intrinsic size 设 aspectRatio，加载中/失败有占位且不跳动过大）。
+- 竖图过高时给一个合理的最大高度上限（例如不超过屏幕高度的约 70%），超限时在上限内完整显示（Fit），不裁切主体、不变形；横图自然全宽。
+- 多张图片纵向排列（每张全宽），间距适中，圆角与当前 UI 风格协调；图片位置在正文之后自然排布，不要被挤到页面底部小角落。页面可滚动时图片随内容滚动。
+- 删除按钮改为图片右上角的小号圆形徽标（约 32dp 触控区可放大到 40dp，半透明深色底 + 白色 ×，或 surface 色小圆），不要用大号 primary 蓝圆压住图片主体；contentDescription 保留「删除图片」。
+- 点击图片全屏查看（双指缩放）保持不变。
+- 列表页卡片缩略图保持现状即可（那是列表，尺寸合理），只改编辑/内容页。
+- 三种 UI 风格（卡片/极简/手账纸感）下图片边框/白边处理保持各自风格协调。
+- 不要新增依赖，不要运行 Gradle。更新 README 相关说明（如有提及图片展示）。
+- 完成后简短报告改了哪些文件、图片尺寸策略。
+
+codex
+我会先核对编辑页图片布局和全屏预览的共用代码，再把正文后的图片改成按比例纵向展示。列表缩略图和双指缩放会保持原样，全程不运行 Gradle。
+exec
+/bin/bash -lc 'git status --short; cat app/src/main/java/com/zhaizonghe/suibi/ui/{screens/EditorScreen,components/Photo}.kt; grep -nE "照片|图|缩放|缩略" README.md app/src/main/res/values/strings.xml; ls -al /tmp/suibi-v11/ 2>/dev/null; cat app/src/main/java/com/zhaizonghe/suibi/data/Images.kt; ls ~/workspace/.tools/' in /home/hatch/workspace/projects/suibi
+ succeeded in 0ms:
+?? BRIEF-V3.md
+?? codex-run-v3.log
+package com.zhaizonghe.suibi.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.zhaizonghe.suibi.R
+import com.zhaizonghe.suibi.data.Style
+import com.zhaizonghe.suibi.ui.EditorController
+import com.zhaizonghe.suibi.ui.EditorState
+import com.zhaizonghe.suibi.ui.components.*
+import com.zhaizonghe.suibi.ui.theme.*
+import com.zhaizonghe.suibi.util.formatDate
+import java.io.File
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditorScreen(
+    state: EditorState, editor: EditorController, image: (String) -> File,
+    notify: (Int) -> Unit, host: SnackbarHostState
+) {
+    val note = state.note
+    val context = LocalContext.current
+    val style = LocalStyle.current
+    val compact = style == Style.MINIMAL
+    val colors = MaterialTheme.colorScheme
+    val scroll = rememberScrollState()
+    var photoCount by remember { mutableIntStateOf(note.imageNames.size) }
+    LaunchedEffect(note.imageNames.size) {
+        if (note.imageNames.size > photoCount) {
+            withFrameNanos { }
+            scroll.animateScrollTo(scroll.maxValue)
+        }
+        photoCount = note.imageNames.size
+    }
+    BackHandler { editor.exit() }
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        snackbarHost = { SnackbarHost(host) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(stringResource(when {
+                        note.id == 0L -> R.string.editor_new
+                        state.dirty -> R.string.pending
+                        else -> R.string.saved
+                    }), style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                },
+                navigationIcon = {
+                    IconButton(onClick = editor::exit) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { share(context, note, notify) }, enabled = !note.isBlankNote()) {
+                        Icon(Icons.Outlined.Share, stringResource(R.string.share))
+                    }
+                    TextButton(onClick = editor::exit, enabled = !state.closing && !state.copying) {
+                        Text(stringResource(R.string.save))
+                    }
+                }
+            )
+        },
+        bottomBar = { EditorTools(state, editor, notify) }
+    ) { padding ->
+        BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            val minHeight = (maxHeight - 24.dp).coerceAtLeast(280.dp)
+            Column(Modifier.fillMaxSize().verticalScroll(scroll)
+                .padding(horizontal = if (compact) 0.dp else 12.dp, vertical = 8.dp)) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = minHeight),
+                    shape = style.corner,
+                    color = if (compact) colors.surface else colors.surfaceContainerLow,
+                    shadowElevation = if (style == Style.CARD) 3.dp else 0.dp
+                ) {
+                    Column(Modifier.padding(if (style == Style.PAPER) 22.dp else 16.dp)) {
+                        Text(stringResource(R.string.created, formatDate(note.createdAt)),
+                            style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        if (note.id != 0L) {
+                            Text(stringResource(R.string.updated, formatDate(note.updatedAt)),
+                                style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                        }
+                        Metadata(state, editor::clearPlace)
+                        WritingField(note.title, editor::title, R.string.title_hint, style.heading,
+                            enabled = !state.closing, title = true)
+                        HorizontalDivider(color = colors.outlineVariant)
+                        WritingField(note.body, editor::body, R.string.body_hint,
+                            MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 30.sp),
+                            enabled = !state.closing, modifier = Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
+                        if (state.copying) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Gallery(note.imageNames, image, editor::remove)
+                    }
+                }
+            }
+        }
+    }
+    if (state.confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { editor.resolveEmpty(false) },
+            title = { Text(stringResource(R.string.empty_delete)) },
+            confirmButton = {
+                TextButton(onClick = { editor.resolveEmpty(true) }) {
+                    Text(stringResource(R.string.delete), color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editor.resolveEmpty(false) }) { Text(stringResource(R.string.recover)) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun Metadata(state: EditorState, clear: () -> Unit) {
+    val note = state.note
+    val colors = MaterialTheme.colorScheme
+    if (state.fetching || state.locating) {
+        Text(stringResource(if (state.locating) R.string.locating else R.string.fetching),
+            modifier = Modifier.padding(top = 8.dp), color = colors.primary, style = MaterialTheme.typography.bodySmall)
+    }
+    note.place()?.let { place ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Place, null, Modifier.size(18.dp), colors.primary)
+            Text(place, Modifier.weight(1f).padding(horizontal = 6.dp), color = colors.primary,
+                style = MaterialTheme.typography.bodyMedium)
+            IconButton(onClick = clear) {
+                Icon(Icons.Outlined.Close, stringResource(R.string.clear_place))
+            }
+        }
+    }
+    val weather = note.weather(full = true)
+    if (weather.isNotBlank()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(note.weatherIcon(), null, Modifier.size(18.dp), colors.primary)
+            Text(weather, Modifier.padding(start = 6.dp), style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+@Composable
+private fun WritingField(
+    value: String, change: (String) -> Unit, hint: Int, style: TextStyle, enabled: Boolean,
+    title: Boolean = false, modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(hint)
+    BasicTextField(
+        value = value, onValueChange = change, enabled = enabled, singleLine = title,
+        minLines = if (title) 1 else 8, textStyle = style.copy(color = colors.onSurface),
+        cursorBrush = SolidColor(colors.primary),
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = label },
+        decorationBox = { input ->
+            Box(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                if (value.isEmpty()) Text(label, style = style, color = colors.onSurfaceVariant)
+                input()
+            }
+        }
+    )
+}
+
+@Composable
+private fun Gallery(names: List<String>, image: (String) -> File, remove: (String) -> Unit) {
+    var preview by rememberSaveable { mutableStateOf<String?>(null) }
+    names.chunked(3).forEachIndexed { rowIndex, row ->
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            row.forEachIndexed { index, name ->
+                val number = rowIndex * 3 + index + 1
+                Box(Modifier.weight(1f).aspectRatio(1f)) {
+                    Photo(image(name), stringResource(R.string.photo, number),
+                        Modifier.fillMaxSize().clickable { preview = name })
+                    FilledIconButton(onClick = { remove(name) },
+                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
+                    }
+                }
+            }
+            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+    preview?.let { FullPhoto(image(it)) { preview = null } }
+}
+package com.zhaizonghe.suibi.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import coil3.compose.AsyncImage
+import com.zhaizonghe.suibi.R
+import com.zhaizonghe.suibi.data.Style
+import com.zhaizonghe.suibi.ui.theme.LocalStyle
+import java.io.File
+
+@Composable
+fun Photo(file: File, description: String, modifier: Modifier = Modifier) {
+    val frame = when (LocalStyle.current) {
+        Style.PAPER -> Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White).padding(5.dp)
+        Style.CARD -> Modifier.clip(RoundedCornerShape(14.dp))
+        Style.MINIMAL -> Modifier.clip(RoundedCornerShape(4.dp))
+    }
+    AsyncImage(
+        model = file, contentDescription = description, contentScale = ContentScale.Crop,
+        modifier = modifier.then(frame).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+    )
+}
+
+@Composable
+fun FullPhoto(file: File, close: () -> Unit) {
+    Dialog(onDismissRequest = close, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+    )) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim)) {
+            var scale by remember { mutableFloatStateOf(1f) }
+            var offset by remember { mutableStateOf(Offset.Zero) }
+            val width = with(LocalDensity.current) { maxWidth.toPx() }
+            val height = with(LocalDensity.current) { maxHeight.toPx() }
+            val gesture = rememberTransformableState { zoom, pan, _ ->
+                scale = (scale * zoom).coerceIn(1f, 6f)
+                val x = width * (scale - 1) / 2
+                val y = height * (scale - 1) / 2
+                offset = Offset((offset.x + pan.x).coerceIn(-x, x), (offset.y + pan.y).coerceIn(-y, y))
+            }
+            AsyncImage(
+                model = file, contentDescription = stringResource(R.string.preview),
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().transformable(gesture).graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                }
+            )
+            FilledIconButton(onClick = close, modifier = Modifier.align(Alignment.TopEnd)
+                .safeDrawingPadding().padding(12.dp).size(48.dp)) {
+                Icon(Icons.Outlined.Close, stringResource(R.string.close_preview))
+            }
+        }
+    }
+}
+README.md:10:- 点「写随笔」开始记录，支持无标题随笔和纯图片随笔。可多选照片或拍照，点缩略图全屏查看、双指缩放和平移。点照片右上角移除单张。
+README.md:11:- 停止输入约 800 毫秒后自动保存，切至后台或离开编辑器时也会尝试保存。浏览、置顶不改变更新时间。没有文字和图片的新随笔不会入库。清空已有内容后退出，可选择恢复上次保存的内容或删除整篇。
+README.md:34:- `ui/screens`、`ui/components` 和 `ui/theme` 分别包含页面、复用组件和 Material 3 外观。Coil 3 读取私有图片。
+README.md:35:- `data/` 中的 `NoteRepository` 管理 Room 版本 1 数据库 `suibi.db` 和 `filesDir/images/`。图片保留原始内容，文件名使用随机 UUID，Room 通过转换器保存文件名数组。删除或替换后失去引用的文件在下次进程首次访问仓库时清理，以支持撤销。外观由 `SettingsRepository` 写入 Preferences DataStore。
+README.md:41:- 仅在用户点「定位」并阅读说明后申请前台粗略和精确位置权限。只授予大致位置也能使用。拒绝或关闭系统定位不会影响文字和照片记录。可在系统应用设置中撤销授权。
+README.md:42:- `INTERNET` 用于查询 [Open-Meteo 天气](https://open-meteo.com/)，请求包含坐标。系统 Geocoder 可能使用网络反查地名。随笔正文和照片不会发送给天气服务。
+README.md:43:- Photo Picker 在不支持的系统上由 AndroidX 回退到系统选择器。拍照委托系统相机，FileProvider 仅暴露私有缓存下的 `camera/`，成功后将照片复制进私有图片目录。无需存储、媒体库或相机权限。
+README.md:48:在「设置」中使用系统文档框架（SAF）的 CreateDocument 或 OpenDocument。文件名默认为 `suibi-backup-yyyyMMdd-HHmm.zip`。备份为未加密 ZIP，保留地点、天气以及照片原文件中可能存在的拍摄信息，请妥善保管。
+README.md:53:| `images/<文件名>` | 所有引用图片的原始字节，同名只保存一份 |
+README.md:57:导入先在私有缓存中读取 ZIP，核对版本、数量、字段、条目路径、大小、CRC 和图片引用，检查图片尺寸并分配新文件名。请预留压缩包和解压图片所需的空间。通过校验后可选择合并或覆盖。合并会追加全部记录，不按内容去重。覆盖需再次确认，清空与写入在同一 Room 事务内完成。两种方式均重新生成本地记录 ID，保留原时间、置顶状态和图片顺序。
+README.md:59:单张图片上限为 100 MiB，单篇记录的文本与图片文件名估算上限为 1,500,000 字节。单份备份允许最多 20,000 张图片、16 MiB 的 JSON 和 2 GiB 的解压总量。超过限制时操作会报错，不会截断随笔。
+app/src/main/res/values/strings.xml:9:    <string name="empty_body">写几句话，或留下一张照片。</string>
+app/src/main/res/values/strings.xml:24:    <string name="photo_title">照片随笔</string>
+app/src/main/res/values/strings.xml:25:    <string name="thumbnail">随笔首图</string>
+app/src/main/res/values/strings.xml:38:    <string name="photo">第 %1$d 张照片，点按放大</string>
+app/src/main/res/values/strings.xml:39:    <string name="remove_photo">移除第 %1$d 张照片</string>
+app/src/main/res/values/strings.xml:40:    <string name="preview">照片预览，可双指缩放</string>
+app/src/main/res/values/strings.xml:42:    <string name="add_photo">加图</string>
+app/src/main/res/values/strings.xml:57:    <string name="image_error">部分图片无法读取，请选择有效且不超过 100 MB 的图片</string>
+app/src/main/res/values/strings.xml:58:    <string name="picker_error">无法打开图片选择器</string>
+app/src/main/res/values/strings.xml:60:    <string name="copying">正在保存图片，请稍候</string>
+app/src/main/res/values/strings.xml:86:    <string name="export_hint">保存全部随笔与原图到压缩包</string>
+app/src/main/res/values/strings.xml:89:    <string name="exporting">正在导出随笔和图片…</string>
+app/src/main/res/values/strings.xml:90:    <string name="checking">正在校验备份和图片…</string>
+app/src/main/res/values/strings.xml:102:    <string name="export_error">导出失败，请检查文件大小、图片和可用空间后重试</string>
+app/src/main/res/values/strings.xml:106:    <string name="privacy">随笔和照片仅保存在本机，卸载前请先导出备份。备份未加密，请妥善保管。</string>
+app/src/main/res/values/strings.xml:107:    <string name="weather_credit">天气数据来自 Open-Meteo。查询天气时只发送位置坐标，不上传随笔内容或照片。</string>
+package com.zhaizonghe.suibi.data
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
+
+internal const val PHOTO_LIMIT = 100L * 1024 * 1024
+
+internal fun InputStream.copyLimited(output: OutputStream, max: Long): Long {
+    val buffer = ByteArray(32 * 1024)
+    var total = 0L
+    while (true) {
+        val read = read(buffer)
+        if (read < 0) break
+        total += read
+        require(total <= max)
+        output.write(buffer, 0, read)
+    }
+    return total
+}
+
+internal class Images(private val context: Context) {
+    private val directory = File(context.filesDir, "images")
+    private val cameraDirectory = File(context.cacheDir, "camera")
+
+    fun file(name: String): File {
+        require(name.isNotBlank() && name != "." && name != ".." &&
+            '/' !in name && '\\' !in name && '\u0000' !in name)
+        return File(directory, name)
+    }
+
+    fun cameraUri(): Uri {
+        cameraDirectory.mkdirs()
+        val photo = File.createTempFile("photo-", ".jpg", cameraDirectory)
+        return FileProvider.getUriForFile(context, "${context.packageName}.files", photo)
+    }
+
+    fun read(uri: Uri): String {
+        require(uri.scheme == "content")
+        return checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+            create { output -> input.copyLimited(output, PHOTO_LIMIT) }
+        }
+    }
+
+    fun create(write: (OutputStream) -> Unit): String {
+        directory.mkdirs()
+        val file = file(UUID.randomUUID().toString() + ".img")
+        check(file.createNewFile())
+        try {
+            file.outputStream().buffered().use(write)
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, options)
+            require(options.outWidth > 0 && options.outHeight > 0)
+            return file.name
+        } catch (error: Throwable) {
+            file.delete()
+            throw error
+        }
+    }
+
+    fun cleanUnused(keep: Set<String>) {
+        directory.listFiles()?.filter { it.isFile && it.name !in keep }?.forEach { it.delete() }
+        val yesterday = System.currentTimeMillis() - 86_400_000
+        cameraDirectory.listFiles()?.filter { it.lastModified() < yesterday }?.forEach { it.delete() }
+    }
+}
+android-sdk
+buildtools37.zip
+cmdtools.zip
+codex
+gradle-9.8.1
+gradle-home
+gradle.zip
+jdk21
+jdk21.tar.gz
+platform37.zip
+platform371.zip
+platformtools.zip
+
+exec
+/bin/bash -lc "cat app/build.gradle.kts; cat gradle/libs.versions.toml | head -25; rg 'remove_photo|\\bPhoto\\(|FullPhoto\\(|WritingField\\(' app/src; cat app/src/main/java/com/zhaizonghe/suibi/ui/components/EditorTools.kt | head -85; find "'$HOME/workspace/.tools/gradle-home/caches/modules-2/files-2.1 -name '"'*coil-compose*.aar' -o -name 'kotlin-compiler-embeddable-*.jar'; cat BRIEF-V3.md" in /home/hatch/workspace/projects/suibi
+ succeeded in 576ms:
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)
+}
+
+android {
+    namespace = "com.zhaizonghe.suibi"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
+
+    defaultConfig {
+        applicationId = "com.zhaizonghe.suibi"
+        minSdk = 26
+        targetSdk = 37
+        versionCode = 2
+        versionName = "1.1"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables {
+            useSupportLibrary = true
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    buildFeatures {
+        compose = true
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.ui.graphics)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.coil.compose)
+    implementation(libs.kotlinx.coroutines.android)
+    testImplementation(libs.junit)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+}
+[versions]
+agp = "9.5.3"
+kotlin = "2.4.21"
+ksp = "2.3.14"
+coreKtx = "1.19.1"
+activityCompose = "1.13.0"
+composeBom = "2026.09.00"
+lifecycle = "2.11.0"
+room = "2.8.5"
+datastore = "1.3.0"
+coil = "3.7.0"
+coroutines = "1.11.0"
+junit = "4.13.2"
+
+[libraries]
+androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
+androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
+androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
+androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-tooling" }
+androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
+androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
+androidx-compose-material-icons-extended = { group = "androidx.compose.material", name = "material-icons-extended" }
+androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycle" }
+app/src/main/res/values/strings.xml:    <string name="remove_photo">移除第 %1$d 张照片</string>
+app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt:fun Photo(file: File, description: String, modifier: Modifier = Modifier) {
+app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt:fun FullPhoto(file: File, close: () -> Unit) {
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:                        WritingField(note.title, editor::title, R.string.title_hint, style.heading,
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:                        WritingField(note.body, editor::body, R.string.body_hint,
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:private fun WritingField(
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:                    Photo(image(name), stringResource(R.string.photo, number),
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:    preview?.let { FullPhoto(image(it)) { preview = null } }
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/HomeScreen.kt:                        Photo(image(it), stringResource(R.string.thumbnail), Modifier.size(if (compact) 60.dp else 84.dp))
+package com.zhaizonghe.suibi.ui.components
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.zhaizonghe.suibi.R
+import com.zhaizonghe.suibi.data.NoteEntity
+import com.zhaizonghe.suibi.ui.EditorController
+import com.zhaizonghe.suibi.ui.EditorState
+import com.zhaizonghe.suibi.util.formatDate
+import kotlinx.coroutines.launch
+
+fun share(context: Context, note: NoteEntity, notify: (Int) -> Unit) {
+    val text = listOfNotNull(
+        note.title, note.body, context.getString(R.string.created, formatDate(note.createdAt)),
+        context.getString(R.string.updated, formatDate(note.updatedAt)), note.place(), note.weather(full = true)
+    ).filter(String::isNotBlank).joinToString("\n\n")
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching { context.startActivity(Intent.createChooser(intent, context.getString(R.string.share_title))) }
+        .onFailure { notify(R.string.share_error) }
+}
+
+@Composable
+fun EditorTools(state: EditorState, editor: EditorController, notify: (Int) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var explain by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(PickMultipleVisualMedia()) { uris -> editor.attach(uris) }
+    val camera = rememberLauncherForActivityResult(TakePicture()) { success ->
+        val uri = cameraUri
+        cameraUri = null
+        if (success && uri != null) editor.attach(listOf(uri), camera = true)
+    }
+    val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
+        if (editor.authorized()) editor.locate() else notify(R.string.denied)
+    }
+    if (explain) {
+        AlertDialog(
+            onDismissRequest = { explain = false },
+            title = { Text(stringResource(R.string.location_reason)) },
+            text = { Text(stringResource(R.string.location_detail)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    explain = false
+                    permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,
+                        Manifest.permission.ACCESS_FINE_LOCATION))
+                }) { Text(stringResource(R.string.continue_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { explain = false }) { Text(stringResource(R.string.cancel)) }
+            }
+        )
+    }
+    val ready = !state.closing && !state.copying
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp) {
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
+            Tool(Icons.Outlined.PhotoLibrary, R.string.add_photo, ready) {
+                runCatching { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                    .onFailure { notify(R.string.picker_error) }
+            }
+            Tool(Icons.Outlined.PhotoCamera, R.string.camera, ready) {
+                scope.launch {
+                    val uri = editor.cameraUri() ?: return@launch
+                    cameraUri = uri
+                    runCatching { camera.launch(uri) }.onFailure {
+/home/hatch/workspace/.tools/gradle-home/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable/2.4.21/3cd9c37c505fb9879e03ebeaf91d9c9500ab6eca/kotlin-compiler-embeddable-2.4.21.jar
+/home/hatch/workspace/.tools/gradle-home/caches/modules-2/files-2.1/io.coil-kt.coil3/coil-compose-android/3.7.0/383c1ef6e62b69df72c1ef9250a1c264bc6fa119/coil-compose.aar
+/home/hatch/workspace/.tools/gradle-home/caches/modules-2/files-2.1/io.coil-kt.coil3/coil-compose-core-android/3.7.0/3cd2c57b8addd8b8be4f6eb1cefa56814f376b0e/coil-compose-core.aar
+# 随笔 v1.2 修订简报（用户真机反馈）
+
+用户反馈：随笔编辑/内容页面里，嵌入的图片太小（缩在页面底部一小块），删除按钮的蓝色大圆圈还压住图片。要求图片自适应大小、不要拉伸变形。
+
+## 修改：编辑页图片自适应大图展示
+
+- 编辑页中每张图片按**内容区全宽**展示，高度按图片原始宽高比自适应（保持比例，禁止拉伸变形；用 Coil AsyncImage + ContentScale.FillWidth 或先取 intrinsic size 设 aspectRatio，加载中/失败有占位且不跳动过大）。
+- 竖图过高时给一个合理的最大高度上限（例如不超过屏幕高度的约 70%），超限时在上限内完整显示（Fit），不裁切主体、不变形；横图自然全宽。
+- 多张图片纵向排列（每张全宽），间距适中，圆角与当前 UI 风格协调；图片位置在正文之后自然排布，不要被挤到页面底部小角落。页面可滚动时图片随内容滚动。
+- 删除按钮改为图片右上角的小号圆形徽标（约 32dp 触控区可放大到 40dp，半透明深色底 + 白色 ×，或 surface 色小圆），不要用大号 primary 蓝圆压住图片主体；contentDescription 保留「删除图片」。
+- 点击图片全屏查看（双指缩放）保持不变。
+- 列表页卡片缩略图保持现状即可（那是列表，尺寸合理），只改编辑/内容页。
+- 三种 UI 风格（卡片/极简/手账纸感）下图片边框/白边处理保持各自风格协调。
+- 不要新增依赖，不要运行 Gradle。更新 README 相关说明（如有提及图片展示）。
+- 完成后简短报告改了哪些文件、图片尺寸策略。
+
+exec
+/bin/bash -lc "ls ~/workspace/.tools/android-sdk/{platforms,build-tools}; rg 'LocalWindowInfo|ImageRequest|rememberSaveable' app/src/main/java/com/zhaizonghe/suibi/ui -g'*.kt' | head -12; git ls-files | grep -E 'AGENTS\\.md|README.md'; ls /tmp | head -40" in /home/hatch/workspace/projects/suibi
+ succeeded in 0ms:
+/home/hatch/workspace/.tools/android-sdk/build-tools:
+36.0.0
+37.0.0
+
+/home/hatch/workspace/.tools/android-sdk/platforms:
+android-37
+android-37.0
+android-37.1
+android-37.1-2
+app/src/main/java/com/zhaizonghe/suibi/ui/components/EditorTools.kt:import androidx.compose.runtime.saveable.rememberSaveable
+app/src/main/java/com/zhaizonghe/suibi/ui/components/EditorTools.kt:    var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+app/src/main/java/com/zhaizonghe/suibi/ui/components/EditorTools.kt:    var explain by rememberSaveable { mutableStateOf(false) }
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/SettingsScreen.kt:import androidx.compose.runtime.saveable.rememberSaveable
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/SettingsScreen.kt:    var confirm by rememberSaveable { mutableStateOf(false) }
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:import androidx.compose.runtime.saveable.rememberSaveable
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:    var preview by rememberSaveable { mutableStateOf<String?>(null) }
+README.md
+codex-bwrap-synthetic-mount-targets-0
+codex-daemon-0
+
+codex
+我找到了图片偏小、位置靠下的两个原因。编辑页把照片排成三列正方形，正文还固定预留了至少八行。接下来会改成单列大图，有图时让正文按实际行数展开，无图时保留原来的书写空间。
+apply patch
+patch: completed
+/home/hatch/workspace/projects/suibi/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+index 1284c5b87c4d8101f97b4b83e52559b761b083a1..8f221ccf26e29ade344accaaabc1530efebc165f
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+@@ -3,6 +3,7 @@
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.*
+ import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.text.BasicTextField
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+@@ -12,9 +13,12 @@
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.TextStyle
+@@ -102,9 +106,12 @@
+                         WritingField(note.title, editor::title, R.string.title_hint, style.heading,
+                             enabled = !state.closing, title = true)
+                         HorizontalDivider(color = colors.outlineVariant)
++                        val hasPhotos = note.imageNames.isNotEmpty()
+                         WritingField(note.body, editor::body, R.string.body_hint,
+                             MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 30.sp),
+-                            enabled = !state.closing, modifier = Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
++                            enabled = !state.closing, minLines = if (hasPhotos) 1 else 8,
++                            modifier = if (hasPhotos) Modifier else
++                                Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
+                         if (state.copying) LinearProgressIndicator(Modifier.fillMaxWidth())
+                         Gallery(note.imageNames, image, editor::remove)
+                     }
+@@ -158,13 +165,13 @@
+ @Composable
+ private fun WritingField(
+     value: String, change: (String) -> Unit, hint: Int, style: TextStyle, enabled: Boolean,
+-    title: Boolean = false, modifier: Modifier = Modifier
++    title: Boolean = false, minLines: Int = 1, modifier: Modifier = Modifier
+ ) {
+     val colors = MaterialTheme.colorScheme
+     val label = stringResource(hint)
+     BasicTextField(
+         value = value, onValueChange = change, enabled = enabled, singleLine = title,
+-        minLines = if (title) 1 else 8, textStyle = style.copy(color = colors.onSurface),
++        minLines = minLines, textStyle = style.copy(color = colors.onSurface),
+         cursorBrush = SolidColor(colors.primary),
+         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = label },
+         decorationBox = { input ->
+@@ -179,20 +186,25 @@
+ @Composable
+ private fun Gallery(names: List<String>, image: (String) -> File, remove: (String) -> Unit) {
+     var preview by rememberSaveable { mutableStateOf<String?>(null) }
+-    names.chunked(3).forEachIndexed { rowIndex, row ->
+-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-            row.forEachIndexed { index, name ->
+-                val number = rowIndex * 3 + index + 1
+-                Box(Modifier.weight(1f).aspectRatio(1f)) {
+-                    Photo(image(name), stringResource(R.string.photo, number),
+-                        Modifier.fillMaxSize().clickable { preview = name })
+-                    FilledIconButton(onClick = { remove(name) },
+-                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+-                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
++    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++        names.forEachIndexed { index, name ->
++            key(name) {
++                Box(Modifier.fillMaxWidth()) {
++                    EditorPhoto(image(name), stringResource(R.string.photo, index + 1)) { preview = name }
++                    Box(
++                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape)
++                            .clickable(role = Role.Button) { remove(name) },
++                        contentAlignment = Alignment.Center
++                    ) {
++                        Icon(
++                            Icons.Outlined.Close, stringResource(R.string.remove_photo),
++                            Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.58f), CircleShape)
++                                .padding(6.dp),
++                            tint = Color.White
++                        )
+                     }
+                 }
+             }
+-            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+         }
+     }
+     preview?.let { FullPhoto(image(it)) { preview = null } }
+
+apply patch
+patch: completed
+/home/hatch/workspace/projects/suibi/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+index e1553ae87bc0572063bfbcdec8ea3087129ba07e..e407f9fd8c7003be4ae8139192afadc228ffc6d9
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+@@ -1,6 +1,9 @@
+ package com.zhaizonghe.suibi.ui.components
+ 
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.gestures.rememberTransformableState
+ import androidx.compose.foundation.gestures.transformable
+ import androidx.compose.foundation.layout.*
+@@ -9,6 +12,7 @@
+ import androidx.compose.material.icons.outlined.Close
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
++import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -16,31 +20,84 @@
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalWindowInfo
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.window.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import coil3.compose.AsyncImage
++import coil3.request.ImageRequest
+ import com.zhaizonghe.suibi.R
+ import com.zhaizonghe.suibi.data.Style
+ import com.zhaizonghe.suibi.ui.theme.LocalStyle
+ import java.io.File
+ 
++private val paperBorder = 5.dp
++
++private fun Modifier.photoFrame(style: Style) = when (style) {
++    Style.PAPER -> clip(RoundedCornerShape(8.dp)).background(Color.White).padding(paperBorder)
++    Style.CARD -> clip(RoundedCornerShape(14.dp))
++    Style.MINIMAL -> clip(RoundedCornerShape(4.dp))
++}
++
+ @Composable
+ fun Photo(file: File, description: String, modifier: Modifier = Modifier) {
+-    val frame = when (LocalStyle.current) {
+-        Style.PAPER -> Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White).padding(5.dp)
+-        Style.CARD -> Modifier.clip(RoundedCornerShape(14.dp))
+-        Style.MINIMAL -> Modifier.clip(RoundedCornerShape(4.dp))
+-    }
+     AsyncImage(
+         model = file, contentDescription = description, contentScale = ContentScale.Crop,
+-        modifier = modifier.then(frame).background(MaterialTheme.colorScheme.surfaceContainerHigh)
++        modifier = modifier.photoFrame(LocalStyle.current).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+     )
+ }
+ 
+ @Composable
++internal fun EditorPhoto(file: File, description: String, open: () -> Unit) {
++    val style = LocalStyle.current
++    val context = LocalContext.current
++    val windowHeight = LocalWindowInfo.current.containerSize.height
++    val border = if (style == Style.PAPER) paperBorder else 0.dp
++    val portraitLimit = with(LocalDensity.current) {
++        (windowHeight.toDp() * 0.7f - border * 2).coerceAtLeast(48.dp)
++    }
++    var ratio by rememberSaveable(file.name) { mutableFloatStateOf(0f) }
++    var failed by remember(file) { mutableStateOf(false) }
++    BoxWithConstraints(
++        Modifier.fillMaxWidth().photoFrame(style).background(MaterialTheme.colorScheme.surfaceContainerHigh),
++        contentAlignment = Alignment.Center
++    ) {
++        // 解码尺寸独立于占位高度，避免竖图按较小的占位框采样后再放大。
++        val widthPx = constraints.maxWidth.coerceAtLeast(1)
++        val heightPx = with(LocalDensity.current) { portraitLimit.roundToPx() }.coerceAtLeast(widthPx)
++        val request = remember(context, file, widthPx, heightPx) {
++            ImageRequest.Builder(context).data(file).size(widthPx, heightPx).build()
++        }
++        val target = when {
++            ratio <= 0f -> minOf(maxWidth * 0.75f, portraitLimit)
++            ratio < 1f -> minOf(maxWidth / ratio, portraitLimit)
++            else -> maxWidth / ratio
++        }
++        val height by animateDpAsState(target, tween(180), label = "图片高度")
++        AsyncImage(
++            model = request, contentDescription = description, contentScale = ContentScale.Fit,
++            modifier = Modifier.fillMaxWidth().height(height.coerceAtLeast(48.dp)).clickable(onClick = open),
++            onSuccess = { state ->
++                // 使用 Coil 已按拍摄方向校正的尺寸，避免竖拍照片宽高颠倒。
++                val result = state.result.image
++                if (result.width > 0 && result.height > 0) ratio = result.width.toFloat() / result.height
++                failed = false
++            },
++            onError = { failed = true }
++        )
++        if (failed) {
++            Text(stringResource(R.string.photo_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
++                style = MaterialTheme.typography.bodyMedium)
++        } else if (ratio == 0f) {
++            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
++        }
++    }
++}
++
++@Composable
+ fun FullPhoto(file: File, close: () -> Unit) {
+     Dialog(onDismissRequest = close, properties = DialogProperties(
+         usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+index 1284c5b87c4d8101f97b4b83e52559b761b083a1..8f221ccf26e29ade344accaaabc1530efebc165f
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+@@ -3,6 +3,7 @@
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.*
+ import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.text.BasicTextField
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+@@ -12,9 +13,12 @@
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.TextStyle
+@@ -102,9 +106,12 @@
+                         WritingField(note.title, editor::title, R.string.title_hint, style.heading,
+                             enabled = !state.closing, title = true)
+                         HorizontalDivider(color = colors.outlineVariant)
++                        val hasPhotos = note.imageNames.isNotEmpty()
+                         WritingField(note.body, editor::body, R.string.body_hint,
+                             MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 30.sp),
+-                            enabled = !state.closing, modifier = Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
++                            enabled = !state.closing, minLines = if (hasPhotos) 1 else 8,
++                            modifier = if (hasPhotos) Modifier else
++                                Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
+                         if (state.copying) LinearProgressIndicator(Modifier.fillMaxWidth())
+                         Gallery(note.imageNames, image, editor::remove)
+                     }
+@@ -158,13 +165,13 @@
+ @Composable
+ private fun WritingField(
+     value: String, change: (String) -> Unit, hint: Int, style: TextStyle, enabled: Boolean,
+-    title: Boolean = false, modifier: Modifier = Modifier
++    title: Boolean = false, minLines: Int = 1, modifier: Modifier = Modifier
+ ) {
+     val colors = MaterialTheme.colorScheme
+     val label = stringResource(hint)
+     BasicTextField(
+         value = value, onValueChange = change, enabled = enabled, singleLine = title,
+-        minLines = if (title) 1 else 8, textStyle = style.copy(color = colors.onSurface),
++        minLines = minLines, textStyle = style.copy(color = colors.onSurface),
+         cursorBrush = SolidColor(colors.primary),
+         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = label },
+         decorationBox = { input ->
+@@ -179,20 +186,25 @@
+ @Composable
+ private fun Gallery(names: List<String>, image: (String) -> File, remove: (String) -> Unit) {
+     var preview by rememberSaveable { mutableStateOf<String?>(null) }
+-    names.chunked(3).forEachIndexed { rowIndex, row ->
+-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-            row.forEachIndexed { index, name ->
+-                val number = rowIndex * 3 + index + 1
+-                Box(Modifier.weight(1f).aspectRatio(1f)) {
+-                    Photo(image(name), stringResource(R.string.photo, number),
+-                        Modifier.fillMaxSize().clickable { preview = name })
+-                    FilledIconButton(onClick = { remove(name) },
+-                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+-                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
++    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++        names.forEachIndexed { index, name ->
++            key(name) {
++                Box(Modifier.fillMaxWidth()) {
++                    EditorPhoto(image(name), stringResource(R.string.photo, index + 1)) { preview = name }
++                    Box(
++                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape)
++                            .clickable(role = Role.Button) { remove(name) },
++                        contentAlignment = Alignment.Center
++                    ) {
++                        Icon(
++                            Icons.Outlined.Close, stringResource(R.string.remove_photo),
++                            Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.58f), CircleShape)
++                                .padding(6.dp),
++                            tint = Color.White
++                        )
+                     }
+                 }
+             }
+-            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+         }
+     }
+     preview?.let { FullPhoto(image(it)) { preview = null } }
+
+apply patch
+patch: completed
+/home/hatch/workspace/projects/suibi/README.md
+/home/hatch/workspace/projects/suibi/app/src/main/res/values/strings.xml
+diff --git a/README.md b/README.md
+index 2acc5c3ead1b5944fe01a398577e0b62acaec42a..3dea8b282e0857cc60a259810faae84951c16b6b
+--- a/README.md
++++ b/README.md
+@@ -7,7 +7,7 @@
+ - 点底部悬浮胶囊中的「随笔」或「设置」切换页面，滑块会移到选中项。「写随笔」按钮位于胶囊右上方。
+ - 在「随笔」页按标题或正文搜索。置顶记录排在最前，同组按更新时间倒序。点卡片右上角的「⋮」菜单可置顶、取消置顶或删除。
+ - 普通左滑不会删除随笔。长按卡片，看到卡片轻抖并出现红色描边和「左滑删除」后，松手再向左滑动约半张卡片即可删除。点按卡片或其他区域、等待约 4 秒都能取消待删除状态。一次只能解锁一张卡片。删除后可点底部提示中的「撤销」恢复。
+-- 点「写随笔」开始记录，支持无标题随笔和纯图片随笔。可多选照片或拍照，点缩略图全屏查看、双指缩放和平移。点照片右上角移除单张。
++- 点「写随笔」开始记录，支持无标题随笔和纯图片随笔。可多选照片或拍照。图片在正文下方纵向排列，按内容区宽度等比显示。过高的竖图会完整缩放到屏幕高度的约 70% 以内。点图片可全屏查看、双指缩放和平移，点右上角的「×」可移除单张。
+ - 停止输入约 800 毫秒后自动保存，切至后台或离开编辑器时也会尝试保存。浏览、置顶不改变更新时间。没有文字和图片的新随笔不会入库。清空已有内容后退出，可选择恢复上次保存的内容或删除整篇。
+ - 定位后点「天气」获取当时的温度、天气、湿度和风速。已授权时，新建随笔会自动尝试定位和查询天气。移除地点会同时移除天气。分享使用系统分享面板，仅发送文字和时间、地点、天气。
+ - 「设置」可切换五种主题色、系统动态取色、深浅模式和卡片、极简列表、手账纸感三种风格。动态取色在 Android 12 以下回退到紫色。
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+index e1553ae87bc0572063bfbcdec8ea3087129ba07e..e407f9fd8c7003be4ae8139192afadc228ffc6d9
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+@@ -1,6 +1,9 @@
+ package com.zhaizonghe.suibi.ui.components
+ 
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.gestures.rememberTransformableState
+ import androidx.compose.foundation.gestures.transformable
+ import androidx.compose.foundation.layout.*
+@@ -9,6 +12,7 @@
+ import androidx.compose.material.icons.outlined.Close
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
++import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -16,31 +20,84 @@
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalWindowInfo
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.window.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import coil3.compose.AsyncImage
++import coil3.request.ImageRequest
+ import com.zhaizonghe.suibi.R
+ import com.zhaizonghe.suibi.data.Style
+ import com.zhaizonghe.suibi.ui.theme.LocalStyle
+ import java.io.File
+ 
++private val paperBorder = 5.dp
++
++private fun Modifier.photoFrame(style: Style) = when (style) {
++    Style.PAPER -> clip(RoundedCornerShape(8.dp)).background(Color.White).padding(paperBorder)
++    Style.CARD -> clip(RoundedCornerShape(14.dp))
++    Style.MINIMAL -> clip(RoundedCornerShape(4.dp))
++}
++
+ @Composable
+ fun Photo(file: File, description: String, modifier: Modifier = Modifier) {
+-    val frame = when (LocalStyle.current) {
+-        Style.PAPER -> Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White).padding(5.dp)
+-        Style.CARD -> Modifier.clip(RoundedCornerShape(14.dp))
+-        Style.MINIMAL -> Modifier.clip(RoundedCornerShape(4.dp))
+-    }
+     AsyncImage(
+         model = file, contentDescription = description, contentScale = ContentScale.Crop,
+-        modifier = modifier.then(frame).background(MaterialTheme.colorScheme.surfaceContainerHigh)
++        modifier = modifier.photoFrame(LocalStyle.current).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+     )
+ }
+ 
+ @Composable
++internal fun EditorPhoto(file: File, description: String, open: () -> Unit) {
++    val style = LocalStyle.current
++    val context = LocalContext.current
++    val windowHeight = LocalWindowInfo.current.containerSize.height
++    val border = if (style == Style.PAPER) paperBorder else 0.dp
++    val portraitLimit = with(LocalDensity.current) {
++        (windowHeight.toDp() * 0.7f - border * 2).coerceAtLeast(48.dp)
++    }
++    var ratio by rememberSaveable(file.name) { mutableFloatStateOf(0f) }
++    var failed by remember(file) { mutableStateOf(false) }
++    BoxWithConstraints(
++        Modifier.fillMaxWidth().photoFrame(style).background(MaterialTheme.colorScheme.surfaceContainerHigh),
++        contentAlignment = Alignment.Center
++    ) {
++        // 解码尺寸独立于占位高度，避免竖图按较小的占位框采样后再放大。
++        val widthPx = constraints.maxWidth.coerceAtLeast(1)
++        val heightPx = with(LocalDensity.current) { portraitLimit.roundToPx() }.coerceAtLeast(widthPx)
++        val request = remember(context, file, widthPx, heightPx) {
++            ImageRequest.Builder(context).data(file).size(widthPx, heightPx).build()
++        }
++        val target = when {
++            ratio <= 0f -> minOf(maxWidth * 0.75f, portraitLimit)
++            ratio < 1f -> minOf(maxWidth / ratio, portraitLimit)
++            else -> maxWidth / ratio
++        }
++        val height by animateDpAsState(target, tween(180), label = "图片高度")
++        AsyncImage(
++            model = request, contentDescription = description, contentScale = ContentScale.Fit,
++            modifier = Modifier.fillMaxWidth().height(height.coerceAtLeast(48.dp)).clickable(onClick = open),
++            onSuccess = { state ->
++                // 使用 Coil 已按拍摄方向校正的尺寸，避免竖拍照片宽高颠倒。
++                val result = state.result.image
++                if (result.width > 0 && result.height > 0) ratio = result.width.toFloat() / result.height
++                failed = false
++            },
++            onError = { failed = true }
++        )
++        if (failed) {
++            Text(stringResource(R.string.photo_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
++                style = MaterialTheme.typography.bodyMedium)
++        } else if (ratio == 0f) {
++            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
++        }
++    }
++}
++
++@Composable
+ fun FullPhoto(file: File, close: () -> Unit) {
+     Dialog(onDismissRequest = close, properties = DialogProperties(
+         usePlatformDefaultWidth = false, decorFitsSystemWindows = false
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+index 1284c5b87c4d8101f97b4b83e52559b761b083a1..8f221ccf26e29ade344accaaabc1530efebc165f
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+@@ -3,6 +3,7 @@
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.*
+ import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.text.BasicTextField
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+@@ -12,9 +13,12 @@
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.TextStyle
+@@ -102,9 +106,12 @@
+                         WritingField(note.title, editor::title, R.string.title_hint, style.heading,
+                             enabled = !state.closing, title = true)
+                         HorizontalDivider(color = colors.outlineVariant)
++                        val hasPhotos = note.imageNames.isNotEmpty()
+                         WritingField(note.body, editor::body, R.string.body_hint,
+                             MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 30.sp),
+-                            enabled = !state.closing, modifier = Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
++                            enabled = !state.closing, minLines = if (hasPhotos) 1 else 8,
++                            modifier = if (hasPhotos) Modifier else
++                                Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
+                         if (state.copying) LinearProgressIndicator(Modifier.fillMaxWidth())
+                         Gallery(note.imageNames, image, editor::remove)
+                     }
+@@ -158,13 +165,13 @@
+ @Composable
+ private fun WritingField(
+     value: String, change: (String) -> Unit, hint: Int, style: TextStyle, enabled: Boolean,
+-    title: Boolean = false, modifier: Modifier = Modifier
++    title: Boolean = false, minLines: Int = 1, modifier: Modifier = Modifier
+ ) {
+     val colors = MaterialTheme.colorScheme
+     val label = stringResource(hint)
+     BasicTextField(
+         value = value, onValueChange = change, enabled = enabled, singleLine = title,
+-        minLines = if (title) 1 else 8, textStyle = style.copy(color = colors.onSurface),
++        minLines = minLines, textStyle = style.copy(color = colors.onSurface),
+         cursorBrush = SolidColor(colors.primary),
+         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = label },
+         decorationBox = { input ->
+@@ -179,20 +186,25 @@
+ @Composable
+ private fun Gallery(names: List<String>, image: (String) -> File, remove: (String) -> Unit) {
+     var preview by rememberSaveable { mutableStateOf<String?>(null) }
+-    names.chunked(3).forEachIndexed { rowIndex, row ->
+-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-            row.forEachIndexed { index, name ->
+-                val number = rowIndex * 3 + index + 1
+-                Box(Modifier.weight(1f).aspectRatio(1f)) {
+-                    Photo(image(name), stringResource(R.string.photo, number),
+-                        Modifier.fillMaxSize().clickable { preview = name })
+-                    FilledIconButton(onClick = { remove(name) },
+-                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+-                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
++    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++        names.forEachIndexed { index, name ->
++            key(name) {
++                Box(Modifier.fillMaxWidth()) {
++                    EditorPhoto(image(name), stringResource(R.string.photo, index + 1)) { preview = name }
++                    Box(
++                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape)
++                            .clickable(role = Role.Button) { remove(name) },
++                        contentAlignment = Alignment.Center
++                    ) {
++                        Icon(
++                            Icons.Outlined.Close, stringResource(R.string.remove_photo),
++                            Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.58f), CircleShape)
++                                .padding(6.dp),
++                            tint = Color.White
++                        )
+                     }
+                 }
+             }
+-            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+         }
+     }
+     preview?.let { FullPhoto(image(it)) { preview = null } }
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 4bc0bb993a439ffd02a678403c464896acb1de42..fc3384360e6d6bcefec53901db4ddc69e8f6d367
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -36,7 +36,8 @@
+     <string name="created">创建于 %1$s</string>
+     <string name="updated">更新于 %1$s</string>
+     <string name="photo">第 %1$d 张照片，点按放大</string>
+-    <string name="remove_photo">移除第 %1$d 张照片</string>
++    <string name="remove_photo">删除图片</string>
++    <string name="photo_unavailable">图片加载失败</string>
+     <string name="preview">照片预览，可双指缩放</string>
+     <string name="close_preview">关闭预览</string>
+     <string name="add_photo">加图</string>
+
+exec
+/bin/bash -lc "ls -l ~/workspace/.tools/android-sdk/platforms/android-37.1*/android.jar; ls -l ~/workspace/.tools/android-sdk/build-tools/37.0.0/aapt2
+mkdir -p /tmp/suibi-v12
+cat >/tmp/suibi-v12/check.py <<'PY'
+import zipfile,subprocess
+from pathlib import Path
+tool=Path.home()/'workspace/.tools'
+sdk=tool/'android-sdk'
+c=tool/'gradle-home/caches/modules-2/files-2.1'
+t=Path('/tmp/suibi-v12')
+lib=t/'lib'
+lib.mkdir(exist_ok=True)
+jdk=tool/'jdk21/bin'
+aapt=sdk/'build-tools/37.0.0/aapt2'
+jar=sdk/'platforms/android-37.1/android.jar'
+def run(*args):
+    subprocess.run(list(map(str,args)),check=True)
+def one(name):
+    return next(c.glob('*/*/*/*/'+name+'.jar'))
+def cp(paths):
+    return ':'.join(map(str,paths))
+manifest=t/'AndroidManifest.xml'
+manifest.write_text(Path('app/src/main/AndroidManifest.xml').read_text().replace('<manifest ', '<manifest package=\"com.zhaizonghe.suibi\" ').replace('"'${applicationId}'"','com.zhaizonghe.suibi'))
+run(aapt,'compile','--dir','app/src/main/res','-o', t/'res.zip')
+run(aapt,'link','-I',jar,'--manifest',manifest,'--min-sdk-version','26','--target-sdk-version','37','--java',t,'-o',t/'linked-res.apk',t/'res.zip')
+run(jdk/'javac','-d',t/'r',t/'com/zhaizonghe/suibi/R.java')
+print('AAPT2 link OK',flush=True)
+for aar in sorted(c.glob('*/*/*/*/*.aar')):
+    group=aar.relative_to(c).parts[0]
+    if not group.startswith(('androidx.', 'io.coil-kt.coil3')): continue
+    out=lib/(group+'-'+aar.stem+'.jar')
+    if out.exists(): continue
+    with zipfile.ZipFile(aar) as z:
+        if 'classes.jar' in z.namelist(): out.write_bytes(z.read('classes.jar'))
+compiler=[one(n) for n in ('kotlin-compiler-embeddable-2.4.21','kotlin-stdlib-2.4.21','kotlin-script-runtime-2.4.21','kotlin-reflect-1.6.10','kotlin-daemon-embeddable-2.4.21','annotations-13.0','kotlinx-coroutines-core-jvm-1.10.2')]
+plugin=one('kotlin-compose-compiler-plugin-embeddable-2.4.21')
+deps=[jar,t/'r',*lib.glob('*.jar'),*map(one,['kotlin-stdlib-2.4.21','kotlinx-coroutines-core-jvm-1.11.0','annotations-23.0.0','annotation-jvm-1.11.0','lifecycle-common-jvm-2.11.0','room-common-jvm-2.8.5','collection-jvm-1.6.0','core-common-2.2.0'])]
+run(jdk/'java','-Xmx1500m','-cp',cp(compiler),'org.jetbrains.kotlin.cli.jvm.K2JVMCompiler','-no-stdlib','-no-reflect','-Xplugin='+str(plugin),'-jvm-target','17','-classpath',cp(deps),'-d',t/'app-check.jar','app/src/main/java')
+print('Kotlin + Compose OK')
+PY
+python3 /tmp/suibi-v12/check.py > /tmp/suibi-v12/check.log 2>&1; head -c 3500 /tmp/suibi-v12/check.log" in /home/hatch/workspace/projects/suibi
+codex
+图片已改成正文下方的单列展示。横图按内容宽度等比显示，过高的竖图会完整缩放到屏幕高度的约 70% 以内。删除按钮换成了 32dp 的半透明深色圆形徽标。现在正用本地缓存检查 Kotlin、Compose、Coil 和资源引用。
+exec
+/bin/bash -lc 'head -c 1400 /tmp/suibi-v12/check.log; git diff --check; git diff --stat; git diff -- app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt' in /home/hatch/workspace/projects/suibi
+ succeeded in 52ms:
+AAPT2 link OK
+ README.md                                          |  2 +-
+ .../com/zhaizonghe/suibi/ui/components/Photo.kt    | 69 ++++++++++++++++++++--
+ .../zhaizonghe/suibi/ui/screens/EditorScreen.kt    | 40 ++++++++-----
+ app/src/main/res/values/strings.xml                |  3 +-
+ 4 files changed, 92 insertions(+), 22 deletions(-)
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+index e1553ae..e407f9f 100644
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+@@ -1,6 +1,9 @@
+ package com.zhaizonghe.suibi.ui.components
+ 
++import androidx.compose.animation.core.animateDpAsState
++import androidx.compose.animation.core.tween
+ import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.gestures.rememberTransformableState
+ import androidx.compose.foundation.gestures.transformable
+ import androidx.compose.foundation.layout.*
+@@ -9,6 +12,7 @@ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.outlined.Close
+ import androidx.compose.material3.*
+ import androidx.compose.runtime.*
++import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.draw.clip
+@@ -16,30 +20,83 @@ import androidx.compose.ui.geometry.Offset
+ import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.ContentScale
++import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.platform.LocalDensity
++import androidx.compose.ui.platform.LocalWindowInfo
+ import androidx.compose.ui.res.stringResource
+ import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.window.Dialog
+ import androidx.compose.ui.window.DialogProperties
+ import coil3.compose.AsyncImage
++import coil3.request.ImageRequest
+ import com.zhaizonghe.suibi.R
+ import com.zhaizonghe.suibi.data.Style
+ import com.zhaizonghe.suibi.ui.theme.LocalStyle
+ import java.io.File
+ 
++private val paperBorder = 5.dp
++
++private fun Modifier.photoFrame(style: Style) = when (style) {
++    Style.PAPER -> clip(RoundedCornerShape(8.dp)).background(Color.White).padding(paperBorder)
++    Style.CARD -> clip(RoundedCornerShape(14.dp))
++    Style.MINIMAL -> clip(RoundedCornerShape(4.dp))
++}
++
+ @Composable
+ fun Photo(file: File, description: String, modifier: Modifier = Modifier) {
+-    val frame = when (LocalStyle.current) {
+-        Style.PAPER -> Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White).padding(5.dp)
+-        Style.CARD -> Modifier.clip(RoundedCornerShape(14.dp))
+-        Style.MINIMAL -> Modifier.clip(RoundedCornerShape(4.dp))
+-    }
+     AsyncImage(
+         model = file, contentDescription = description, contentScale = ContentScale.Crop,
+-        modifier = modifier.then(frame).background(MaterialTheme.colorScheme.surfaceContainerHigh)
++        modifier = modifier.photoFrame(LocalStyle.current).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+     )
+ }
+ 
++@Composable
++internal fun EditorPhoto(file: File, description: String, open: () -> Unit) {
++    val style = LocalStyle.current
++    val context = LocalContext.current
++    val windowHeight = LocalWindowInfo.current.containerSize.height
++    val border = if (style == Style.PAPER) paperBorder else 0.dp
++    val portraitLimit = with(LocalDensity.current) {
++        (windowHeight.toDp() * 0.7f - border * 2).coerceAtLeast(48.dp)
++    }
++    var ratio by rememberSaveable(file.name) { mutableFloatStateOf(0f) }
++    var failed by remember(file) { mutableStateOf(false) }
++    BoxWithConstraints(
++        Modifier.fillMaxWidth().photoFrame(style).background(MaterialTheme.colorScheme.surfaceContainerHigh),
++        contentAlignment = Alignment.Center
++    ) {
++        // 解码尺寸独立于占位高度，避免竖图按较小的占位框采样后再放大。
++        val widthPx = constraints.maxWidth.coerceAtLeast(1)
++        val heightPx = with(LocalDensity.current) { portraitLimit.roundToPx() }.coerceAtLeast(widthPx)
++        val request = remember(context, file, widthPx, heightPx) {
++            ImageRequest.Builder(context).data(file).size(widthPx, heightPx).build()
++        }
++        val target = when {
++            ratio <= 0f -> minOf(maxWidth * 0.75f, portraitLimit)
++            ratio < 1f -> minOf(maxWidth / ratio, portraitLimit)
++            else -> maxWidth / ratio
++        }
++        val height by animateDpAsState(target, tween(180), label = "图片高度")
++        AsyncImage(
++            model = request, contentDescription = description, contentScale = ContentScale.Fit,
++            modifier = Modifier.fillMaxWidth().height(height.coerceAtLeast(48.dp)).clickable(onClick = open),
++            onSuccess = { state ->
++                // 使用 Coil 已按拍摄方向校正的尺寸，避免竖拍照片宽高颠倒。
++                val result = state.result.image
++                if (result.width > 0 && result.height > 0) ratio = result.width.toFloat() / result.height
++                failed = false
++            },
++            onError = { failed = true }
++        )
++        if (failed) {
++            Text(stringResource(R.string.photo_unavailable), color = MaterialTheme.colorScheme.onSurfaceVariant,
++                style = MaterialTheme.typography.bodyMedium)
++        } else if (ratio == 0f) {
++            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
++        }
++    }
++}
++
+ @Composable
+ fun FullPhoto(file: File, close: () -> Unit) {
+     Dialog(onDismissRequest = close, properties = DialogProperties(
+diff --git a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+index 1284c5b..8f221cc 100644
+--- a/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
++++ b/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+@@ -3,6 +3,7 @@ package com.zhaizonghe.suibi.ui.screens
+ import androidx.activity.compose.BackHandler
+ import androidx.compose.foundation.*
+ import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.shape.CircleShape
+ import androidx.compose.foundation.text.BasicTextField
+ import androidx.compose.material.icons.Icons
+ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+@@ -12,9 +13,12 @@ import androidx.compose.runtime.*
+ import androidx.compose.runtime.saveable.rememberSaveable
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.SolidColor
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.res.stringResource
++import androidx.compose.ui.semantics.Role
+ import androidx.compose.ui.semantics.contentDescription
+ import androidx.compose.ui.semantics.semantics
+ import androidx.compose.ui.text.TextStyle
+@@ -102,9 +106,12 @@ fun EditorScreen(
+                         WritingField(note.title, editor::title, R.string.title_hint, style.heading,
+                             enabled = !state.closing, title = true)
+                         HorizontalDivider(color = colors.outlineVariant)
++                        val hasPhotos = note.imageNames.isNotEmpty()
+                         WritingField(note.body, editor::body, R.string.body_hint,
+                             MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 30.sp),
+-                            enabled = !state.closing, modifier = Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
++                            enabled = !state.closing, minLines = if (hasPhotos) 1 else 8,
++                            modifier = if (hasPhotos) Modifier else
++                                Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
+                         if (state.copying) LinearProgressIndicator(Modifier.fillMaxWidth())
+                         Gallery(note.imageNames, image, editor::remove)
+                     }
+@@ -158,13 +165,13 @@ private fun Metadata(state: EditorState, clear: () -> Unit) {
+ @Composable
+ private fun WritingField(
+     value: String, change: (String) -> Unit, hint: Int, style: TextStyle, enabled: Boolean,
+-    title: Boolean = false, modifier: Modifier = Modifier
++    title: Boolean = false, minLines: Int = 1, modifier: Modifier = Modifier
+ ) {
+     val colors = MaterialTheme.colorScheme
+     val label = stringResource(hint)
+     BasicTextField(
+         value = value, onValueChange = change, enabled = enabled, singleLine = title,
+-        minLines = if (title) 1 else 8, textStyle = style.copy(color = colors.onSurface),
++        minLines = minLines, textStyle = style.copy(color = colors.onSurface),
+         cursorBrush = SolidColor(colors.primary),
+         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = label },
+         decorationBox = { input ->
+@@ -179,20 +186,25 @@ private fun WritingField(
+ @Composable
+ private fun Gallery(names: List<String>, image: (String) -> File, remove: (String) -> Unit) {
+     var preview by rememberSaveable { mutableStateOf<String?>(null) }
+-    names.chunked(3).forEachIndexed { rowIndex, row ->
+-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+-            row.forEachIndexed { index, name ->
+-                val number = rowIndex * 3 + index + 1
+-                Box(Modifier.weight(1f).aspectRatio(1f)) {
+-                    Photo(image(name), stringResource(R.string.photo, number),
+-                        Modifier.fillMaxSize().clickable { preview = name })
+-                    FilledIconButton(onClick = { remove(name) },
+-                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
+-                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
++    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
++        names.forEachIndexed { index, name ->
++            key(name) {
++                Box(Modifier.fillMaxWidth()) {
++                    EditorPhoto(image(name), stringResource(R.string.photo, index + 1)) { preview = name }
++                    Box(
++                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape)
++                            .clickable(role = Role.Button) { remove(name) },
++                        contentAlignment = Alignment.Center
++                    ) {
++                        Icon(
++                            Icons.Outlined.Close, stringResource(R.string.remove_photo),
++                            Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.58f), CircleShape)
++                                .padding(6.dp),
++                            tint = Color.White
++                        )
+                     }
+                 }
+             }
+-            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+         }
+     }
+     preview?.let { FullPhoto(image(it)) { preview = null } }
+
+exec
+/bin/bash -lc "head -c 1000 /tmp/suibi-v12/check.log; ls /tmp/suibi-v12/lib | grep -E 'coil|ui-android'; git status --short; git diff -- README.md app/src/main/res/values/strings.xml" in /home/hatch/workspace/projects/suibi
+ succeeded in 103ms:
+AAPT2 link OK
+io.coil-kt.coil3-coil-compose-core.jar
+io.coil-kt.coil3-coil-compose.jar
+io.coil-kt.coil3-coil-core.jar
+io.coil-kt.coil3-coil.jar
+ M README.md
+ M app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt
+ M app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt
+ M app/src/main/res/values/strings.xml
+?? BRIEF-V3.md
+?? codex-run-v3.log
+diff --git a/README.md b/README.md
+index 2acc5c3..3dea8b2 100644
+--- a/README.md
++++ b/README.md
+@@ -7,7 +7,7 @@
+ - 点底部悬浮胶囊中的「随笔」或「设置」切换页面，滑块会移到选中项。「写随笔」按钮位于胶囊右上方。
+ - 在「随笔」页按标题或正文搜索。置顶记录排在最前，同组按更新时间倒序。点卡片右上角的「⋮」菜单可置顶、取消置顶或删除。
+ - 普通左滑不会删除随笔。长按卡片，看到卡片轻抖并出现红色描边和「左滑删除」后，松手再向左滑动约半张卡片即可删除。点按卡片或其他区域、等待约 4 秒都能取消待删除状态。一次只能解锁一张卡片。删除后可点底部提示中的「撤销」恢复。
+-- 点「写随笔」开始记录，支持无标题随笔和纯图片随笔。可多选照片或拍照，点缩略图全屏查看、双指缩放和平移。点照片右上角移除单张。
++- 点「写随笔」开始记录，支持无标题随笔和纯图片随笔。可多选照片或拍照。图片在正文下方纵向排列，按内容区宽度等比显示。过高的竖图会完整缩放到屏幕高度的约 70% 以内。点图片可全屏查看、双指缩放和平移，点右上角的「×」可移除单张。
+ - 停止输入约 800 毫秒后自动保存，切至后台或离开编辑器时也会尝试保存。浏览、置顶不改变更新时间。没有文字和图片的新随笔不会入库。清空已有内容后退出，可选择恢复上次保存的内容或删除整篇。
+ - 定位后点「天气」获取当时的温度、天气、湿度和风速。已授权时，新建随笔会自动尝试定位和查询天气。移除地点会同时移除天气。分享使用系统分享面板，仅发送文字和时间、地点、天气。
+ - 「设置」可切换五种主题色、系统动态取色、深浅模式和卡片、极简列表、手账纸感三种风格。动态取色在 Android 12 以下回退到紫色。
+diff --git a/app/src/main/res/values/strings.xml b/app/src/main/res/values/strings.xml
+index 4bc0bb9..fc33843 100644
+--- a/app/src/main/res/values/strings.xml
++++ b/app/src/main/res/values/strings.xml
+@@ -36,7 +36,8 @@
+     <string name="created">创建于 %1$s</string>
+     <string name="updated">更新于 %1$s</string>
+     <string name="photo">第 %1$d 张照片，点按放大</string>
+-    <string name="remove_photo">移除第 %1$d 张照片</string>
++    <string name="remove_photo">删除图片</string>
++    <string name="photo_unavailable">图片加载失败</string>
+     <string name="preview">照片预览，可双指缩放</string>
+     <string name="close_preview">关闭预览</string>
+     <string name="add_photo">加图</string>
+
+exec
+/bin/bash -lc "python3 - <<'PY'
+import math,re,subprocess
+from pathlib import Path
+from xml.etree import ElementTree
+photo=next(Path('app/src/main/java').rglob('Photo.kt'))
+orig=subprocess.check_output(['git','show','HEAD:'+str(photo)],text=True)
+assert orig.split('fun FullPhoto(')[1]==photo.read_text().split('fun FullPhoto(')[1]
+assert 'contentScale = ContentScale.Crop' in photo.read_text().split('internal fun EditorPhoto')[0]
+strings={s.attrib['name'] for s in ElementTree.parse('app/src/main/res/values/strings.xml').getroot()}
+refs=set(re.findall(r'R\\.string\\.(\\w+)', '\\n'.join(f.read_text() for f in Path('app/src/main/java').rglob('*.kt'))))
+assert refs<=strings
+cases=0
+for windowWidth,windowHeight in [(360,780),(412,915),(800,360),(960,1200)]:
+    for padding,border in [(28,0),(16,0),(34,5)]:
+        width=windowWidth-2*(padding+border)
+        for ratio in (16/9,4/3,1,3/4,9/16,1/5,1/20,12):
+            limit=max(48,windowHeight*.7-2*border)
+            height=max(48,min(width/ratio,limit) if ratio<1 else width/ratio)
+            fittedWidth=min(width,height*ratio)
+            fittedHeight=fittedWidth/ratio
+            assert math.isclose(fittedWidth/fittedHeight,ratio)
+            assert fittedWidth <=width and fittedHeight<=height+1e-6
+            if ratio>=1: assert math.isclose(fittedWidth,width)
+            else: assert height+2*border<=windowHeight*.7+1e-6
+            cases+=1
+print('Size formula checks:',cases,'full photo unchanged; string refs OK')
+PY
+tail -c 420 /tmp/suibi-v12/check.log" in /home/hatch/workspace/projects/suibi
+ succeeded in 304ms:
+Size formula checks: 96 full photo unchanged; string refs OK
+AAPT2 link OK
+
+ succeeded in 40066ms:
+-rw-rw---- 1 root nogroup 43257633 Dec 14 02:38 /home/hatch/workspace/.tools/android-sdk/platforms/android-37.1-2/android.jar
+-rw-r--r-- 1 root nogroup 43257633 Jan  1  2008 /home/hatch/workspace/.tools/android-sdk/platforms/android-37.1/android.jar
+-rwxr-xr-x 1 root nogroup 6274200 Jan  1  2008 /home/hatch/workspace/.tools/android-sdk/build-tools/37.0.0/aapt2
+AAPT2 link OK
+app/src/main/java/com/zhaizonghe/suibi/ui/components/NoteDetails.kt:18:35: warning: 'val Icons.Outlined.HelpOutline: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.HelpOutline.
+    Sky.UNKNOWN -> Icons.Outlined.HelpOutline
+                                  ^^^^^^^^^^^
+app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt:110:27: warning: 'fun rememberTransformableState(onTransformation: (Float, Offset, Float) -> Unit): TransformableState' is deprecated. Prefer remembering a TransformableState with a onTransformation lambda that takes the centroid. This centroid (if specified) is the point at which zooming or rotation should happen around which allows for more natural transformations.
+            val gesture = rememberTransformableState { zoom, pan, _ ->
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:172:5: warning: 'fun BasicTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ..., decorationBox: ComposableFunction1<ComposableFunction0<Unit>, Unit> = ...): Unit' is deprecated. Use the BasicTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation (or BasicSecureTextField for passwords), singleLine/maxLines/minLines with TextFieldLineLimits, decorationBox with TextFieldDecorator, and keyboardActions with KeyboardActionHandler. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+    BasicTextField(
+    ^^^^^^^^^^^^^^
+Kotlin + Compose OK
+
+codex
+已完成 v1.2 图片展示修订。
+
+- **图片自适应**：正文下方单列全宽展示，按原始宽高比缩放，过高的竖图限制在屏幕高度的 70% 以内，完整显示、不裁切、不拉伸。
+- **删除按钮**：改为 32dp 半透明深色圆形徽标，白色 ×，触控区 40dp。
+- 保留三种界面风格、全屏双指缩放和列表缩略图原有效果。
+
+**修改文件**：`EditorScreen.kt`、`Photo.kt`、`strings.xml`、`README.md`。
+
+本地独立 Kotlin + Compose 编译和 AAPT2 资源检查均通过，96 组图片尺寸计算检查通过。未新增依赖，未运行 Gradle，尚未进行真机验证。
+tokens used
+118,234
+已完成 v1.2 图片展示修订。
+
+- **图片自适应**：正文下方单列全宽展示，按原始宽高比缩放，过高的竖图限制在屏幕高度的 70% 以内，完整显示、不裁切、不拉伸。
+- **删除按钮**：改为 32dp 半透明深色圆形徽标，白色 ×，触控区 40dp。
+- 保留三种界面风格、全屏双指缩放和列表缩略图原有效果。
+
+**修改文件**：`EditorScreen.kt`、`Photo.kt`、`strings.xml`、`README.md`。
+
+本地独立 Kotlin + Compose 编译和 AAPT2 资源检查均通过，96 组图片尺寸计算检查通过。未新增依赖，未运行 Gradle，尚未进行真机验证。
+codex exit=0

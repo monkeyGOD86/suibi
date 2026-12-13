@@ -36,7 +36,8 @@
     <string name="created">创建于 %1$s</string>
     <string name="updated">更新于 %1$s</string>
     <string name="photo">第 %1$d 张照片，点按放大</string>
-    <string name="remove_photo">移除第 %1$d 张照片</string>
+    <string name="remove_photo">删除图片</string>
+    <string name="photo_unavailable">图片加载失败</string>
     <string name="preview">照片预览，可双指缩放</string>
     <string name="close_preview">关闭预览</string>
     <string name="add_photo">加图</string>

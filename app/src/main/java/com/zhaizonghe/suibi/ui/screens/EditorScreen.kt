@@ -3,6 +3,7 @@ package com.zhaizonghe.suibi.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -12,9 +13,12 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -102,9 +106,12 @@ fun EditorScreen(
                         WritingField(note.title, editor::title, R.string.title_hint, style.heading,
                             enabled = !state.closing, title = true)
                         HorizontalDivider(color = colors.outlineVariant)
+                        val hasPhotos = note.imageNames.isNotEmpty()
                         WritingField(note.body, editor::body, R.string.body_hint,
                             MaterialTheme.typography.bodyLarge.copy(fontSize = 18.sp, lineHeight = 30.sp),
-                            enabled = !state.closing, modifier = Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
+                            enabled = !state.closing, minLines = if (hasPhotos) 1 else 8,
+                            modifier = if (hasPhotos) Modifier else
+                                Modifier.heightIn(min = (minHeight - 170.dp).coerceAtLeast(0.dp)))
                         if (state.copying) LinearProgressIndicator(Modifier.fillMaxWidth())
                         Gallery(note.imageNames, image, editor::remove)
                     }
@@ -158,13 +165,13 @@ private fun Metadata(state: EditorState, clear: () -> Unit) {
 @Composable
 private fun WritingField(
     value: String, change: (String) -> Unit, hint: Int, style: TextStyle, enabled: Boolean,
-    title: Boolean = false, modifier: Modifier = Modifier
+    title: Boolean = false, minLines: Int = 1, modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
     val label = stringResource(hint)
     BasicTextField(
         value = value, onValueChange = change, enabled = enabled, singleLine = title,
-        minLines = if (title) 1 else 8, textStyle = style.copy(color = colors.onSurface),
+        minLines = minLines, textStyle = style.copy(color = colors.onSurface),
         cursorBrush = SolidColor(colors.primary),
         modifier = modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { contentDescription = label },
         decorationBox = { input ->
@@ -179,20 +186,25 @@ private fun WritingField(
 @Composable
 private fun Gallery(names: List<String>, image: (String) -> File, remove: (String) -> Unit) {
     var preview by rememberSaveable { mutableStateOf<String?>(null) }
-    names.chunked(3).forEachIndexed { rowIndex, row ->
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            row.forEachIndexed { index, name ->
-                val number = rowIndex * 3 + index + 1
-                Box(Modifier.weight(1f).aspectRatio(1f)) {
-                    Photo(image(name), stringResource(R.string.photo, number),
-                        Modifier.fillMaxSize().clickable { preview = name })
-                    FilledIconButton(onClick = { remove(name) },
-                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp)) {
-                        Icon(Icons.Outlined.Close, stringResource(R.string.remove_photo, number))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        names.forEachIndexed { index, name ->
+            key(name) {
+                Box(Modifier.fillMaxWidth()) {
+                    EditorPhoto(image(name), stringResource(R.string.photo, index + 1)) { preview = name }
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(4.dp).size(40.dp).clip(CircleShape)
+                            .clickable(role = Role.Button) { remove(name) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.Close, stringResource(R.string.remove_photo),
+                            Modifier.size(32.dp).background(Color.Black.copy(alpha = 0.58f), CircleShape)
+                                .padding(6.dp),
+                            tint = Color.White
+                        )
                     }
                 }
             }
-            repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
         }
     }
     preview?.let { FullPhoto(image(it)) { preview = null } }

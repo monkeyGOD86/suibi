@@ -7,13 +7,13 @@ Observed package id 'platforms;android-37.1' in inconsistent location '/home/hat
 > Task :app:processDebugNavigationResources
 > Task :app:javaPreCompileDebug UP-TO-DATE
 > Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:parseDebugLocalResources
 > Task :app:mergeDebugAssets UP-TO-DATE
 > Task :app:compressDebugAssets UP-TO-DATE
 > Task :app:generateDebugGlobalSynthetics UP-TO-DATE
-> Task :app:parseDebugLocalResources
+> Task :app:generateDebugRFile
 > Task :app:checkDebugDuplicateClasses UP-TO-DATE
 > Task :app:desugarDebugFileDependencies UP-TO-DATE
-> Task :app:generateDebugRFile
 > Task :app:mergeExtDexDebug UP-TO-DATE
 > Task :app:mergeLibDexDebug UP-TO-DATE
 > Task :app:checkDebugAarMetadata UP-TO-DATE
@@ -24,18 +24,22 @@ Observed package id 'platforms;android-37.1' in inconsistent location '/home/hat
 > Task :app:processDebugMainManifest
 > Task :app:processDebugManifest
 > Task :app:mergeDebugJniLibFolders UP-TO-DATE
-> Task :app:processDebugManifestForPackage
 > Task :app:mergeDebugNativeLibs UP-TO-DATE
 > Task :app:stripDebugDebugSymbols UP-TO-DATE
 > Task :app:mergeDebugResources
 > Task :app:validateSigningDebug
 > Task :app:writeDebugAppMetadata UP-TO-DATE
 > Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :app:processDebugManifestForPackage
 > Task :app:processDebugResources
 > Task :app:kspDebugKotlin
+
 > Task :app:compileDebugKotlin
+w: file:///home/hatch/workspace/projects/suibi/app/src/main/java/com/zhaizonghe/suibi/ui/components/Photo.kt:110:27 'fun rememberTransformableState(onTransformation: (Float, Offset, Float) -> Unit): TransformableState' is deprecated. Prefer remembering a TransformableState with a onTransformation lambda that takes the centroid. This centroid (if specified) is the point at which zooming or rotation should happen around which allows for more natural transformations.
+w: file:///home/hatch/workspace/projects/suibi/app/src/main/java/com/zhaizonghe/suibi/ui/screens/EditorScreen.kt:172:5 'fun BasicTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = ..., enabled: Boolean = ..., readOnly: Boolean = ..., textStyle: TextStyle = ..., keyboardOptions: KeyboardOptions = ..., keyboardActions: KeyboardActions = ..., singleLine: Boolean = ..., maxLines: Int = ..., minLines: Int = ..., visualTransformation: VisualTransformation = ..., onTextLayout: (TextLayoutResult) -> Unit = ..., interactionSource: MutableInteractionSource? = ..., cursorBrush: Brush = ..., decorationBox: ComposableFunction1<ComposableFunction0<Unit>, Unit> = ...): Unit' is deprecated. Use the BasicTextField(state: TextFieldState, ...) overload instead. To migrate: create a TextFieldState via rememberTextFieldState(initialText) in composition or TextFieldState(initialText) in a state holder; read text from state.text and update it programmatically via state.edit { ... } or state.setTextAndPlaceCursorAtEnd(text); observe text changes for side effects via snapshotFlow { state.text }.collect { ... }; and replace onValueChange input filtering with InputTransformation, visualTransformation with OutputTransformation (or BasicSecureTextField for passwords), singleLine/maxLines/minLines with TextFieldLineLimits, decorationBox with TextFieldDecorator, and keyboardActions with KeyboardActionHandler. See https://developer.android.com/develop/ui/compose/text/migrate-state-based for full migration guidance.
+
 > Task :app:compileDebugJavaWithJavac NO-SOURCE
-> Task :app:compressDebugJavaRes
+> Task :app:compressDebugJavaRes UP-TO-DATE
 > Task :app:mergeDebugJavaResource UP-TO-DATE
 > Task :app:dexBuilderDebug
 > Task :app:mergeProjectDexDebug
@@ -43,6 +47,8 @@ Observed package id 'platforms;android-37.1' in inconsistent location '/home/hat
 > Task :app:createDebugApkListingFileRedirect
 > Task :app:assembleDebug
 
-BUILD SUCCESSFUL in 1m 43s
-37 actionable tasks: 20 executed, 17 up-to-date
+[Incubating] Problems report is available at: file:///home/hatch/workspace/projects/suibi/build/reports/problems/problems-report.html
+
+BUILD SUCCESSFUL in 1m 27s
+37 actionable tasks: 19 executed, 18 up-to-date
 exit=0
