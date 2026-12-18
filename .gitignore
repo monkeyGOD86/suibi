@@ -11,3 +11,7 @@
 
 *.log
 /releases/*.apk
+
+keystore.properties
+*.jks
+*.keystore
