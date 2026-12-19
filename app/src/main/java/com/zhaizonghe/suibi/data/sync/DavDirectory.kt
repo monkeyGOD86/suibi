@@ -22,6 +22,7 @@ internal fun directoryStatus(url: URL, method: String, authorization: String): I
             val headers = buildString {
                 append("$method ${url.path} HTTP/1.1\r\nHost: ${url.authority}\r\n")
                 append("Authorization: $authorization\r\n")
+                append("User-Agent: $USER_AGENT\r\n")
                 if (method == "PROPFIND") append("Depth: 0\r\n")
                 append("Content-Length: 0\r\nConnection: close\r\n\r\n")
             }
