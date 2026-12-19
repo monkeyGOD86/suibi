@@ -37,9 +37,11 @@ class DavClientTest {
     }
 
     @Test fun testConnectionUsesUtf8AndDoesNotFollowRedirects() = runBlocking {
-        reply(207)
+        // 备份文件尚不存在时 404 也算认证通过。
+        reply(404)
         client.test()
         assertEquals(listOf("PROPFIND"), requests.map { it.requestMethod })
+        assertEquals("/dav/suibi/suibi-backup.zip", requests.last().url.path)
         val request = requests.last()
         assertFalse(request.instanceFollowRedirects)
         assertEquals("0", request.getRequestProperty("Depth"))
@@ -48,6 +50,7 @@ class DavClientTest {
     }
 
     @Test fun createsCollectionAndStreamsNewFileThenReadsVersion() = runBlocking {
+        reply(404)
         reply(404)
         reply(404)
         reply(201)
@@ -62,11 +65,11 @@ class DavClientTest {
             val remote = client.upload(client.stat(), file)
             assertEquals("etag:\"v1\"", remote.version)
             assertEquals(
-                listOf("PROPFIND", "PROPFIND", "MKCOL", "PUT", "PROPFIND"),
+                listOf("PROPFIND", "PROPFIND", "PROPFIND", "MKCOL", "PUT", "PROPFIND"),
                 requests.map { it.requestMethod }
             )
-            assertEquals("/dav/suibi/", requests[1].url.path)
-            val put = requests[3]
+            assertEquals("/dav/suibi/", requests[2].url.path)
+            val put = requests[4]
             assertEquals("/dav/suibi/suibi-backup.zip", put.url.path)
             assertEquals("application/zip", put.getRequestProperty("Content-Type"))
             assertNull(put.getRequestProperty("If-None-Match"))

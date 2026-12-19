@@ -20,6 +20,8 @@ data class DavConfig(
 class DavPaths private constructor(val base: String) {
     val directory = base + "suibi/"
     val backup = directory + "suibi-backup.zip"
+    // 目录无法创建时（坚果云 MKCOL 可能回 403/409）的回退位置。
+    val rootBackup = base + "suibi-backup.zip"
 
     companion object {
         fun from(address: String): DavPaths {

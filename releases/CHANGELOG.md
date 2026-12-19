@@ -2,6 +2,11 @@
 
 每一版 APK 都按版本号存一份在这里，聊天里的下载直链过期也没关系——随时让 Muse 重发对应版本。v1.2.1 起为同一正式签名，可直接覆盖安装不丢数据。
 
+## v1.3.2（2026-12-19，versionCode 7）再修坚果云同步
+- 文件：`suibi-v1.3.2.apk`（约 14MB，SHA-256 前 12 位 `a081ae234bc0`）
+- v1.3.1 测试连接仍 403、同步卡在建目录（404/409）：测试改探备份文件路径（根集合 PROPFIND 被坚果云拒，404 视为认证通过），PROPFIND 带 XML 请求体、MKCOL 带 Content-Length
+- `suibi/` 目录建不了时自动回退到根目录 `suibi-backup.zip`，stat/下载/上传共用同一位置
+
 ## v1.3.1（2026-12-19，versionCode 6）修复坚果云 403
 - 文件：`suibi-v1.3.1.apk`（约 14MB，SHA-256 前 12 位 `d594cd62f13a`）
 - v1.3 首次真实同步被坚果云回 403：连接/状态探测改走 PROPFIND（集合 HEAD 被拒），上传前先探测目录避免重复 MKCOL，去掉 PUT/GET 条件头（If-Match 等被拒），请求带明确 User-Agent
