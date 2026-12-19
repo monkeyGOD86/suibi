@@ -15,7 +15,7 @@ import kotlinx.coroutines.*
 
 internal const val CONNECT_MS = 15_000
 internal const val IO_MS = 60_000
-internal const val USER_AGENT = "Suibi/1.3.2 (Android; WebDAV)"
+internal const val USER_AGENT = "Suibi/1.3.3 (Android; WebDAV)"
 internal val PROPFIND_BODY = (
     "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
         "<propfind xmlns=\"DAV:\"><prop><getetag/><getlastmodified/><resourcetype/></prop></propfind>"
@@ -95,7 +95,7 @@ internal class DavClient(
 
     suspend fun test() {
         // 坚果云对根集合的 PROPFIND 回 403，改探备份文件路径：
-        // 207（已存在）或 404（尚未同步）都说明认证通过。
+        // 207（已存在）、404（尚未同步）、409（父目录不存在）都说明认证通过。
         val found = propfind(paths.backup)
         val code = when {
             found == null -> request(paths.backup, "HEAD") { it.responseCode }
@@ -103,7 +103,7 @@ internal class DavClient(
                 request(paths.backup, "HEAD") { it.responseCode }
             else -> found.first
         }
-        if (code !in 200..299 && code != 404) throw DavError(code)
+        if (code !in 200..299 && code != 404 && code != 409) throw DavError(code)
     }
 
     private fun HttpURLConnection.metadata(): RemoteFile? {
@@ -116,7 +116,8 @@ internal class DavClient(
         val found = propfind(backupPath)
         if (found != null && found.first != 405 && found.first != 501) {
             when (val code = found.first) {
-                404 -> {
+                // 409 = 父目录不存在（坚果云），与 404 一样按云端无文件处理。
+                404, 409 -> {
                     // 目录版不存在时再看根目录回退文件（目录建不了时上传在那里）。
                     if (backupPath == paths.rootBackup) return null
                     val root = propfind(paths.rootBackup)
@@ -132,7 +133,7 @@ internal class DavClient(
         }
         return request(backupPath, "HEAD") { connection ->
             when (val code = connection.responseCode) {
-                404 -> null
+                404, 409 -> null
                 in 200..299 -> connection.metadata() ?: throw MissingVersion()
                 else -> throw DavError(code)
             }
