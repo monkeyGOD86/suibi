@@ -123,7 +123,7 @@ fun SuibiApp(model: SuibiViewModel, state: UiState) {
         Box(Modifier.fillMaxSize().padding(edges).consumeWindowInsets(edges)) {
             if (state.settingsOpen) {
                 SettingsScreen(state, model::changeSettings, model::export, model::checkImport,
-                    model::finishImport, model::notifyUser, bottom + 16.dp)
+                    model::finishImport, model::notifyUser, bottom + 16.dp, model.cloud)
             } else {
                 HomeScreen(state, listState, model::search, model.editor::open, model::pin,
                     model::delete, model::image, bottom + fabHeight + 32.dp, pending,

@@ -37,7 +37,7 @@ class EditorController(
     private var weatherJob: Job? = null
 
     fun open(note: NoteEntity? = null) {
-        if (state.value != null) return
+        if (state.value != null || container.cloud.state.value.applying) return
         saved = note
         mutable.value = EditorState(note ?: NoteEntity(title = ""))
         if (note == null && authorized()) locate(auto = true)

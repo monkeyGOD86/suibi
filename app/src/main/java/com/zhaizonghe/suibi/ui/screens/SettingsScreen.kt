@@ -24,8 +24,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zhaizonghe.suibi.R
 import com.zhaizonghe.suibi.data.*
+import com.zhaizonghe.suibi.data.sync.CloudSync
 import com.zhaizonghe.suibi.ui.Transfer
 import com.zhaizonghe.suibi.ui.UiState
 import com.zhaizonghe.suibi.ui.theme.swatch
@@ -34,7 +36,7 @@ import com.zhaizonghe.suibi.util.backupName
 @Composable
 fun SettingsScreen(
     state: UiState, change: (Settings) -> Unit, export: (Uri) -> Unit, check: (Uri) -> Unit,
-    finish: (Boolean?) -> Unit, notify: (Int) -> Unit, bottomPadding: Dp
+    finish: (Boolean?) -> Unit, notify: (Int) -> Unit, bottomPadding: Dp, cloud: CloudSync
 ) {
     val context = LocalContext.current
     val version = remember(context) {
@@ -43,8 +45,10 @@ fun SettingsScreen(
     }
     val create = rememberLauncherForActivityResult(CreateDocument("application/zip")) { it?.let(export) }
     val open = rememberLauncherForActivityResult(OpenDocument()) { it?.let(check) }
-    val enabled = state.transfer == null && state.importCount == null
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+    val sync by cloud.state.collectAsStateWithLifecycle()
+    val available = state.transfer == null && state.importCount == null
+    val enabled = available && !sync.busy
+    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState())
         .padding(start = 20.dp, end = 20.dp, bottom = bottomPadding)) {
         Section(R.string.appearance)
         Appearance(state.settings, change)
@@ -59,6 +63,9 @@ fun SettingsScreen(
                 open.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
             }.onFailure { notify(R.string.saf_error) }
         }
+        HorizontalDivider(Modifier.padding(top = 12.dp))
+        Section(R.string.cloud_title)
+        CloudSettings(sync, cloud, available, state.notes.isNotEmpty())
         HorizontalDivider(Modifier.padding(top = 12.dp))
         Section(R.string.about)
         Text(stringResource(R.string.version, version), style = MaterialTheme.typography.titleMedium)

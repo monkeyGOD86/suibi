@@ -9,13 +9,16 @@ internal class BackupArchive(private val context: Context, private val images: I
     private val resolver = context.contentResolver
 
     fun export(uri: Uri, notes: List<NoteEntity>) {
+        require(uri.scheme == "content")
+        write(notes) { checkNotNull(resolver.openOutputStream(uri, "wt")) }
+    }
+
+    fun write(notes: List<NoteEntity>, destination: () -> OutputStream) {
         val json = BackupJson.encode(notes)
         require(json.size <= JSON_LIMIT)
         val names = notes.flatMap { it.imageNames }.distinct()
         require(names.size <= IMAGE_COUNT && names.sumOf { images.file(it).length() } + json.size <= DATA_LIMIT)
-        require(uri.scheme == "content")
-        val stream = checkNotNull(resolver.openOutputStream(uri, "wt"))
-        ZipOutputStream(stream.buffered()).use { zip ->
+        ZipOutputStream(destination().buffered()).use { zip ->
             zip.putNextEntry(ZipEntry("notes.json"))
             zip.write(json)
             zip.closeEntry()
@@ -31,11 +34,20 @@ internal class BackupArchive(private val context: Context, private val images: I
     fun prepare(uri: Uri): List<NoteEntity> {
         require(uri.scheme == "content")
         val temp = File.createTempFile("backup-", ".zip", context.cacheDir)
-        val renamed = mutableMapOf<String, String>()
         try {
             checkNotNull(resolver.openInputStream(uri)).use { input ->
-                temp.outputStream().buffered().use { input.copyLimited(it, DATA_LIMIT + 32L * 1024 * 1024) }
+                temp.outputStream().buffered().use { input.copyLimited(it, ZIP_LIMIT) }
             }
+            return prepare(temp)
+        } finally {
+            temp.delete()
+        }
+    }
+
+    fun prepare(temp: File): List<NoteEntity> {
+        val renamed = mutableMapOf<String, String>()
+        try {
+            require(temp.length() in 1L..ZIP_LIMIT)
             return ZipFile(temp).use { zip ->
                 require(zip.size() in 1..(IMAGE_COUNT + 2))
                 val entries = mutableMapOf<String, ZipEntry>()
@@ -62,8 +74,6 @@ internal class BackupArchive(private val context: Context, private val images: I
         } catch (error: Throwable) {
             renamed.values.forEach { images.file(it).delete() }
             throw error
-        } finally {
-            temp.delete()
         }
     }
 
@@ -76,9 +86,10 @@ internal class BackupArchive(private val context: Context, private val images: I
         require(crc.value == entry.crc)
     }
 
-    private companion object {
-        const val JSON_LIMIT = 16L * 1024 * 1024
-        const val DATA_LIMIT = 2L * 1024 * 1024 * 1024
-        const val IMAGE_COUNT = 20_000
+    companion object {
+        private const val JSON_LIMIT = 16L * 1024 * 1024
+        private const val DATA_LIMIT = 2L * 1024 * 1024 * 1024
+        private const val IMAGE_COUNT = 20_000
+        const val ZIP_LIMIT = DATA_LIMIT + 32L * 1024 * 1024
     }
 }

@@ -34,8 +34,16 @@ class SuibiViewModel(app: Application) : AndroidViewModel(app) {
     val notices = messages.receiveAsFlow()
     private var staged: List<NoteEntity>? = null
     val editor = EditorController(container, viewModelScope, ::notifyUser, ::onDeleted)
+    val cloud = container.cloud
 
     init {
+        viewModelScope.launch {
+            try {
+                editor.state.map { it != null }.distinctUntilChanged().collect { cloud.editing = it }
+            } finally {
+                cloud.editing = false
+            }
+        }
         perform(R.string.database_error) { repository.cleanUnusedImages() }
         viewModelScope.launch {
             repository.notes.catch {
@@ -86,12 +94,15 @@ class SuibiViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun transfer(type: Transfer, error: Int, block: suspend () -> Unit) {
         if (state.value.transfer != null) return
+        if (cloud.state.value.busy) return notifyUser(R.string.cloud_busy)
+        cloud.localTransfer.value = true
         mutable.update { it.copy(transfer = type) }
         perform(error) {
             try {
                 block()
             } finally {
                 mutable.update { it.copy(transfer = null) }
+                cloud.localTransfer.value = staged != null
             }
         }
     }
@@ -112,6 +123,7 @@ class SuibiViewModel(app: Application) : AndroidViewModel(app) {
         staged = null
         mutable.update { it.copy(importCount = null) }
         if (overwrite == null) {
+            cloud.localTransfer.value = false
             perform(R.string.import_error) { repository.discardImport(notes) }
             return
         }
@@ -120,5 +132,10 @@ class SuibiViewModel(app: Application) : AndroidViewModel(app) {
             mutable.update { it.copy(query = "") }
             messages.trySend(Notice(R.string.import_success, count = notes.size))
         }
+    }
+
+    override fun onCleared() {
+        cloud.localTransfer.value = false
+        super.onCleared()
     }
 }

@@ -104,6 +104,6 @@
     <string name="saf_error">无法打开系统文件选择器</string>
     <string name="about">关于</string>
     <string name="version">随笔 · 版本 %1$s</string>
-    <string name="privacy">随笔和照片仅保存在本机，卸载前请先导出备份。备份未加密，请妥善保管。</string>
+    <string name="privacy">随笔和照片默认保存在本机。使用云同步时，整包备份将上传到指定的服务器。备份未加密，请妥善保管。</string>
     <string name="weather_credit">天气数据来自 Open-Meteo。查询天气时只发送位置坐标，不上传随笔内容或照片。</string>
 </resources>
